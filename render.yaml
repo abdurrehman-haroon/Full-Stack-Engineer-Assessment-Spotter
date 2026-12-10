@@ -1,0 +1,43 @@
+# Render Blueprint: the whole app in one setup. Dashboard → New → Blueprint → pick this repo.
+# Creates two services that find each other automatically, so no URLs need to be pasted:
+#   truck-routing-api  Django API (free web service; sleeps after 15 min idle)
+#   truck-routing      React app (free static site on Render's CDN; never sleeps)
+services:
+  - type: web
+    name: truck-routing-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    # One worker so the in-memory route/weather cache is shared; threads for concurrent requests.
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
+    healthCheckPath: /api/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.8
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: .onrender.com
+      # Only the frontend below may call the API from a browser. Render may add a suffix to the
+      # name if "truck-routing" is taken, hence a pattern rather than one exact URL.
+      - key: CORS_ALLOWED_ORIGIN_REGEXES
+        value: ^https://truck-routing(-[a-z0-9]+)?\.onrender\.com$
+
+  - type: web
+    name: truck-routing
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # The API's address, filled in by Render (bare host; the app adds https://).
+      - key: VITE_API_BASE_URL
+        fromService:
+          type: web
+          name: truck-routing-api
+          property: host

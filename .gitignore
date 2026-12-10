@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+db.sqlite3
+staticfiles/
+
+# Node
+node_modules/
+dist/
+
+# Env / OS
+.env
+.env.local
+.DS_Store
+
+# Personal notes
+LOOM_SCRIPT.md
+
+# Local editor/agent settings
+.claude/
