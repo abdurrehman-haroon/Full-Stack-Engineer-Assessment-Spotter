@@ -21,7 +21,7 @@ def line(lon_offset, miles=300, mph=55):
 
 
 def fake_series(gust_by_lon):
-    def fetch(points, until):
+    def fetch(points, until, provided=None):
         out = {}
         for p in points:
             key = weather.round_point(p)

@@ -62,6 +62,9 @@ TIME_ZONE = "UTC"
 USE_I18N = False
 USE_TZ = True
 
+# Browser-fetched forecasts can make a request a few hundred KB.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
@@ -86,4 +89,7 @@ CORS_ALLOWED_ORIGIN_REGEXES = env_list("CORS_ALLOWED_ORIGIN_REGEXES")
 
 # Third-party API configuration
 OPEN_METEO_BASE_URL = os.getenv("OPEN_METEO_BASE_URL", "https://api.open-meteo.com")
+# Where browsers fetch forecasts when this server is rate-limited (always the public API, never a
+# server-side URL that might carry a key).
+OPEN_METEO_BROWSER_URL = os.getenv("OPEN_METEO_BROWSER_URL", "https://api.open-meteo.com")
 HTTP_TIMEOUT_SECONDS = float(os.getenv("HTTP_TIMEOUT_SECONDS", "20"))

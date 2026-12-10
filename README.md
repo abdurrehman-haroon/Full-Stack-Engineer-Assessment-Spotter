@@ -60,7 +60,7 @@ No API keys are needed: routing (OSRM), weather and place search (Open-Meteo) ar
 ## Tests & checks
 
 ```bash
-cd backend && .venv/bin/pytest            # 108 tests: thresholds, load rules, HOS, ETAs, ranking, caching, pipeline, API
+cd backend && .venv/bin/pytest            # 123 tests: thresholds, load rules, HOS, ETAs, ranking, caching, pipeline, API
 cd frontend && npm run build && npm run lint
 ```
 

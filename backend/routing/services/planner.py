@@ -13,7 +13,7 @@ from .risk import assess
 from .sampling import arrival_time, build_checkpoints, build_stops, mile_at_drive_seconds
 from .types import Checkpoint, LatLon, PlannedRoute, RoutePath
 from .tz import timezone_at
-from .weather import fetch_series, round_point, sample_for_eta
+from .weather import HourlySeries, WeatherNeeded, fetch_series, round_point, sample_for_eta
 
 GEOMETRY_TOLERANCE_DEG = 0.0008  # ~80 m; keeps payloads small without visible change
 TIMELINE_STEP = timedelta(minutes=10)
@@ -30,6 +30,8 @@ class TripRequest:
     load_lb: float
     interval_miles: int
     use_hos: bool
+    # Forecasts fetched by the browser when the server is rate-limited (see weather.py).
+    weather: dict[tuple[float, float], HourlySeries] | None = None
 
 
 def _iso(dt: datetime) -> str:
@@ -40,12 +42,16 @@ def _lonlat(points: list[LatLon]) -> list[list[float]]:
     return [[round(p.lon, 5), round(p.lat, 5)] for p in points]
 
 
-def _apply_weather(routes: list[PlannedRoute], load_lb: float) -> bool:
+def _apply_weather(
+    routes: list[PlannedRoute], load_lb: float, provided: dict[tuple[float, float], HourlySeries] | None
+) -> bool:
     """Attach weather + risk to every checkpoint. Returns False if weather was unavailable."""
     checkpoints = [cp for r in routes for cp in r.checkpoints]
     until = max(cp.eta for cp in checkpoints).timestamp() + 3600
     try:
-        series = fetch_series([cp.position for cp in checkpoints], until)
+        series = fetch_series([cp.position for cp in checkpoints], until, provided)
+    except WeatherNeeded:
+        raise  # the view asks the browser to fetch the forecasts
     except Exception:  # noqa: BLE001 — never fail the plan because weather is down
         series = {}
     for cp in checkpoints:
@@ -167,7 +173,7 @@ def plan_trip(req: TripRequest) -> dict:
             )
         )
 
-    weather_ok = _apply_weather(routes, req.load_lb)
+    weather_ok = _apply_weather(routes, req.load_lb, req.weather)
     if not weather_ok:
         notes.append("Weather service unavailable — all checkpoints are marked Unknown.")
     for r in routes:

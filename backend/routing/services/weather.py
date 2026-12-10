@@ -3,6 +3,14 @@
 Hourly ``rain`` and ``snowfall`` are totals for the preceding hour, so with
 ``precipitation_unit=inch`` they are directly in in/hr. Times are requested as
 Unix timestamps in GMT so no timezone conversion is needed.
+
+Browser fallback: Open-Meteo's free tier is limited per IP address, and shared
+hosting IPs (e.g. Render's free tier) can exhaust it. When that happens the
+server raises :class:`WeatherNeeded` listing the points and the exact query; the
+browser fetches them from Open-Meteo itself (its own IP, its own quota) and
+repeats the request with the forecasts attached (``provided``). Browser-supplied
+forecasts are used for that request only and never cached, so one client cannot
+change what others see.
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ from dataclasses import dataclass
 from django.conf import settings
 from django.core.cache import cache
 
-from .http import UpstreamError, get_json
+from .http import RateLimited, UpstreamError, get_json
 from .risk import worst_sample
 from .types import LatLon, WeatherSample
 
@@ -25,6 +33,28 @@ MAX_WORKERS = 4
 CACHE_SECONDS = 60 * 15
 COORD_PRECISION = 2  # ~1 km; forecast models are coarser than this
 MAX_FORECAST_DAYS = 16
+MAX_PROVIDED_POINTS = 1000
+
+Key = tuple[float, float]
+
+
+class WeatherNeeded(Exception):
+    """The server is rate-limited; the client should fetch these points itself and retry."""
+
+    def __init__(self, points: list[Key], days: int):
+        super().__init__(f"Weather needed for {len(points)} points")
+        self.points = points
+        self.days = days
+
+    def as_response(self) -> dict:
+        return {
+            "code": "weather_needed",
+            "detail": "The weather service rate-limited the server; fetch these points in the browser.",
+            "url": f"{settings.OPEN_METEO_BROWSER_URL}/v1/forecast",
+            "params": _query_params(self.days),
+            "points": [list(p) for p in self.points],
+            "batch_size": BATCH_SIZE,
+        }
 
 
 @dataclass(frozen=True)
@@ -65,18 +95,25 @@ def _parse(item: dict) -> HourlySeries:
     )
 
 
-def _fetch_batch(points: list[tuple[float, float]], days: int) -> list[HourlySeries]:
+def _query_params(days: int) -> dict:
+    """Open-Meteo query (minus coordinates). Shared with the browser fallback so units match."""
+    return {
+        "hourly": HOURLY_VARS,
+        "wind_speed_unit": "mph",
+        "precipitation_unit": "inch",
+        "timezone": "GMT",
+        "timeformat": "unixtime",
+        "forecast_days": days,
+    }
+
+
+def _fetch_batch(points: list[Key], days: int) -> list[HourlySeries]:
     data = get_json(
         f"{settings.OPEN_METEO_BASE_URL}/v1/forecast",
         params={
             "latitude": ",".join(f"{lat}" for lat, _ in points),
             "longitude": ",".join(f"{lon}" for _, lon in points),
-            "hourly": HOURLY_VARS,
-            "wind_speed_unit": "mph",
-            "precipitation_unit": "inch",
-            "timezone": "GMT",
-            "timeformat": "unixtime",
-            "forecast_days": days,
+            **_query_params(days),
         },
     )
     items = data if isinstance(data, list) else [data]
@@ -85,15 +122,47 @@ def _fetch_batch(points: list[tuple[float, float]], days: int) -> list[HourlySer
     return [_parse(item) for item in items]
 
 
-def fetch_series(points: list[LatLon], until_unix: float) -> dict[tuple[float, float], HourlySeries]:
+def parse_provided(items: list[dict]) -> dict[Key, HourlySeries]:
+    """Forecasts sent by the browser: ``[{"point": [lat, lon], "hourly": {...Open-Meteo hourly...}}]``.
+
+    Raises ValueError on anything malformed.
+    """
+    if len(items) > MAX_PROVIDED_POINTS:
+        raise ValueError(f"At most {MAX_PROVIDED_POINTS} weather points are accepted")
+    out: dict[Key, HourlySeries] = {}
+    max_len = MAX_FORECAST_DAYS * 24
+    for item in items:
+        try:
+            lat, lon = (float(v) for v in item["point"])
+            h = item["hourly"]
+            columns = [h["time"], h["wind_speed_10m"], h["wind_gusts_10m"], h["rain"], h["snowfall"]]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Each weather item needs a point and Open-Meteo hourly arrays") from exc
+        n = len(columns[0])
+        if not 0 < n <= max_len or any(len(c) != n for c in columns):
+            raise ValueError("Weather arrays must be non-empty, equal length and at most 16 days")
+        if not all(v is None or isinstance(v, int | float) for c in columns[1:] for v in c):
+            raise ValueError("Weather values must be numbers or null")
+        out[round_point(LatLon(lat, lon))] = _parse(item)
+    return out
+
+
+def fetch_series(
+    points: list[LatLon], until_unix: float, provided: dict[Key, HourlySeries] | None = None
+) -> dict[Key, HourlySeries]:
     """Hourly series for every point (keyed by rounded coordinate).
 
     Points that cannot be fetched are simply missing from the result; callers
     treat them as Unknown rather than failing the whole request.
+
+    ``provided`` (browser-fetched forecasts, see module docstring) fills points
+    missing from the server cache; with it the server makes no requests itself.
+    Without it, if the weather API rate-limits this server, :class:`WeatherNeeded`
+    is raised so the client can fetch the points instead.
     """
     days = forecast_days_needed(until_unix)
     unique = list(dict.fromkeys(round_point(p) for p in points))
-    result: dict[tuple[float, float], HourlySeries] = {}
+    result: dict[Key, HourlySeries] = {}
     missing = []
     for key in unique:
         hit = cache.get(f"wx:{days}:{key[0]}:{key[1]}")
@@ -102,12 +171,23 @@ def fetch_series(points: list[LatLon], until_unix: float) -> dict[tuple[float, f
         else:
             missing.append(key)
 
+    if provided is not None:
+        for key in missing:
+            if key in provided:
+                result[key] = provided[key]
+        return result
+
     batches = [missing[i : i + BATCH_SIZE] for i in range(0, len(missing), BATCH_SIZE)]
     errors: list[str] = []
+    rate_limited: list[Key] = []
 
     def run(batch):
         try:
             return batch, _fetch_batch(batch, days)
+        except RateLimited as exc:
+            errors.append(str(exc))
+            rate_limited.extend(batch)
+            return batch, None
         except UpstreamError as exc:
             errors.append(str(exc))
             return batch, None
@@ -120,6 +200,8 @@ def fetch_series(points: list[LatLon], until_unix: float) -> dict[tuple[float, f
                 result[key] = s
                 cache.set(f"wx:{days}:{key[0]}:{key[1]}", s, CACHE_SECONDS)
 
+    if rate_limited:
+        raise WeatherNeeded(rate_limited, days)
     if missing and not result:
         raise UpstreamError(errors[0] if errors else "Weather service unavailable")
     return result

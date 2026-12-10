@@ -10,8 +10,15 @@ from .services.heatmap import build_heatmap
 from .services.http import UpstreamError
 from .services.planner import TripRequest, plan_trip
 from .services.types import LatLon
+from .services.weather import WeatherNeeded
 
 logger = logging.getLogger(__name__)
+
+
+def _weather_needed(need: WeatherNeeded) -> Response:
+    """428: the weather API rate-limited this server; the browser fetches the points and retries."""
+    logger.info("Weather rate-limited; asking client for %d points", len(need.points))
+    return Response(need.as_response(), status=status.HTTP_428_PRECONDITION_REQUIRED)
 
 
 @api_view(["GET"])
@@ -42,9 +49,12 @@ def plan(request):
         load_lb=data["load_weight_lb"],
         interval_miles=int(data["interval_miles"]),
         use_hos=data["use_hos"],
+        weather=data.get("weather"),
     )
     try:
         return Response(plan_trip(trip))
+    except WeatherNeeded as need:
+        return _weather_needed(need)
     except UpstreamError as exc:
         logger.warning("Trip planning failed: %s", exc)
         return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
@@ -57,7 +67,11 @@ def heatmap(request):
     data = serializer.validated_data
     polylines = [[LatLon(lat, lon) for lon, lat in line] for line in data["routes"]]
     try:
-        return Response(build_heatmap(polylines, data["start"], data["load_weight_lb"]))
+        return Response(
+            build_heatmap(polylines, data["start"], data["load_weight_lb"], data.get("weather"))
+        )
+    except WeatherNeeded as need:
+        return _weather_needed(need)
     except UpstreamError as exc:
         logger.warning("Heatmap failed: %s", exc)
         return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)

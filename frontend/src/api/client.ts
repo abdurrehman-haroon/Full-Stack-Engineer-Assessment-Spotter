@@ -1,4 +1,5 @@
 import type { Heatmap, LonLat, Place, TripInput, TripPlan } from '../types'
+import { fetchWeatherInBrowser, isWeatherNeeded } from './browserWeather'
 
 /**
  * Backend origin. Empty in development (Vite proxies /api). On Render the Blueprint passes the
@@ -12,7 +13,16 @@ function apiBase(raw: string): string {
 }
 const API_BASE = apiBase(import.meta.env.VITE_API_BASE_URL ?? '')
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  readonly status: number
+  readonly body: unknown
+
+  constructor(message: string, status = 0, body: unknown = null) {
+    super(message)
+    this.status = status
+    this.body = body
+  }
+}
 
 /** API field names as the user sees them in the form. */
 const FIELD_LABELS: Record<string, string> = {
@@ -57,7 +67,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError('Cannot reach the server. Is the backend running?')
   }
   const body = await response.json().catch(() => null)
-  if (!response.ok) throw new ApiError(flattenErrors(body))
+  if (!response.ok) throw new ApiError(flattenErrors(body), response.status, body)
   return body as T
 }
 
@@ -73,9 +83,23 @@ const post = <T>(path: string, body: unknown) =>
     body: JSON.stringify(body),
   })
 
+/**
+ * POST that handles the weather fallback: if the server's weather quota is used up it answers 428
+ * with the points it needs; fetch them in the browser and send the request once more with them.
+ */
+async function postWithWeather<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  try {
+    return await post<T>(path, body)
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 428 && isWeatherNeeded(e.body))) throw e
+    const weather = await fetchWeatherInBrowser(e.body)
+    return post<T>(path, { ...body, weather })
+  }
+}
+
 export function planTrip(input: TripInput): Promise<TripPlan> {
   const strip = (p: Place) => ({ label: p.label, lat: p.lat, lon: p.lon })
-  return post<TripPlan>('/api/trips/plan/', {
+  return postWithWeather<TripPlan>('/api/trips/plan/', {
     origin: strip(input.origin!),
     destination: strip(input.destination!),
     departure_local: input.departureLocal,
@@ -93,7 +117,7 @@ export function fetchHeatmap(routes: LonLat[][], start: string, loadWeightLb: nu
     if (out[out.length - 1] !== line[line.length - 1]) out.push(line[line.length - 1])
     return out
   })
-  return post<Heatmap>('/api/trips/heatmap/', {
+  return postWithWeather<Heatmap>('/api/trips/heatmap/', {
     routes: thin,
     start,
     load_weight_lb: loadWeightLb,

@@ -13,7 +13,7 @@ from datetime import datetime
 from .geo import cumulative_miles, haversine_miles, point_at
 from .risk import assess
 from .types import LatLon
-from .weather import fetch_series, round_point
+from .weather import HourlySeries, fetch_series, round_point
 
 HOURS = 48
 MAX_CELLS = 200
@@ -55,11 +55,16 @@ def corridor_cells(polylines: list[list[LatLon]]) -> tuple[list[LatLon], float, 
     return centres, dlat, dlon
 
 
-def build_heatmap(polylines: list[list[LatLon]], start: datetime, load_lb: float) -> dict:
+def build_heatmap(
+    polylines: list[list[LatLon]],
+    start: datetime,
+    load_lb: float,
+    provided: dict[tuple[float, float], HourlySeries] | None = None,
+) -> dict:
     centres, dlat, dlon = corridor_cells(polylines)
     start_hour = int(start.timestamp() // 3600 * 3600)
     hours = [start_hour + h * 3600 for h in range(HOURS + 1)]
-    series = fetch_series(centres, hours[-1] + 3600)
+    series = fetch_series(centres, hours[-1] + 3600, provided)
 
     risk, gust, rain, snow = [], [], [], []
     for hour in hours:

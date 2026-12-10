@@ -7,8 +7,16 @@ from .services.geo import haversine_miles
 from .services.sampling import MAX_INTERVAL_MILES, MIN_INTERVAL_MILES
 from .services.types import LatLon
 from .services.tz import timezone_at
+from .services.weather import parse_provided
 
 MAX_LOAD_LB = 80_000
+
+
+def _parsed_weather(value):
+    try:
+        return parse_provided(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
 DEPARTURE_PAST_GRACE = timedelta(hours=1)
 DEPARTURE_MAX_AHEAD = timedelta(hours=48)
 
@@ -28,6 +36,11 @@ class TripPlanSerializer(serializers.Serializer):
     load_weight_lb = serializers.IntegerField(min_value=0, max_value=MAX_LOAD_LB)
     interval_miles = serializers.IntegerField(min_value=MIN_INTERVAL_MILES, max_value=MAX_INTERVAL_MILES)
     use_hos = serializers.BooleanField(default=True)
+    # Browser-fetched forecasts, sent only after the server answered "weather_needed".
+    weather = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=True)
+
+    def validate_weather(self, value):
+        return _parsed_weather(value)
 
     def validate(self, attrs):
         o, d = attrs["origin"], attrs["destination"]
@@ -60,3 +73,7 @@ class HeatmapSerializer(serializers.Serializer):
     )
     start = serializers.DateTimeField()
     load_weight_lb = serializers.IntegerField(min_value=0, max_value=MAX_LOAD_LB)
+    weather = serializers.ListField(child=serializers.DictField(), required=False, allow_empty=True)
+
+    def validate_weather(self, value):
+        return _parsed_weather(value)
