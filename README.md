@@ -4,6 +4,9 @@ A React + Django app that helps a truck driver choose the safest route. It compa
 options using the **forecast at the time the truck will actually reach each checkpoint**, the load
 weight, and travel time, then recommends one and explains why.
 
+**Live app:** https://truck-routing-lf1k.onrender.com (free tier: if the API has been idle, the first
+trip can take ~1 minute while it wakes up).
+
 ## What it does
 
 1. **Input** — origin and destination (US city search), departure time (local time at the origin),
@@ -76,13 +79,22 @@ Blueprint → this repo). It creates two services that are wired together automa
 
 CORS on the API only allows the `truck-routing` site.
 
+A GitHub Actions workflow (`.github/workflows/keep-alive.yml`) pings `/api/health/` every 10 minutes
+so the free API rarely sleeps.
+
+**Weather quota on shared hosting.** Open-Meteo's free tier is limited per IP address, and Render's
+shared outbound IP can run out. When it does, the API answers `428 weather_needed` with the points
+and the exact Open-Meteo query; the browser fetches those forecasts from its own IP and repeats the
+request with them attached. All scoring and ranking still happen on the server; browser-supplied
+forecasts are validated, used for that one request and never cached.
+
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health/` | Status check |
 | GET | `/api/geocode/?q=` | US place search |
-| POST | `/api/trips/plan/` | Routes, checkpoints, risk, recommendation |
+| POST | `/api/trips/plan/` | Routes, checkpoints, risk, recommendation (`428` → weather fallback, see Deploy) |
 | POST | `/api/trips/heatmap/` | Corridor forecast grid, every hour 0–48 h |
 
 `POST /api/trips/plan/` body:
