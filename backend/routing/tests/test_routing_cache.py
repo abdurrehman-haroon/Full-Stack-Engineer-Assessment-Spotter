@@ -120,3 +120,12 @@ def test_first_detour_returns_without_waiting_for_slower_ones(monkeypatch):
     started = time.perf_counter()
     first = next(alternatives._fetch_detours(tiny_path(), A, B))
     assert first and time.perf_counter() - started < 0.3
+
+
+def test_http_client_never_waits_on_rate_limits():
+    from routing.services import http
+
+    retry = http._session.get_adapter("https://example.com").max_retries
+    assert 429 not in retry.status_forcelist
+    assert retry.respect_retry_after_header is False
+    assert retry.backoff_max <= 2

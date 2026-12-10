@@ -14,7 +14,15 @@ class UpstreamError(Exception):
 
 def _build_session() -> requests.Session:
     session = requests.Session()
-    retry = Retry(total=2, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504))
+    # Retry brief server errors only. Never honour Retry-After or retry 429: a rate-limited API can
+    # ask for an hour's wait, which would hang the request (and, past gunicorn's timeout, the worker).
+    retry = Retry(
+        total=2,
+        backoff_factor=0.5,
+        backoff_max=2,
+        status_forcelist=(500, 502, 503, 504),
+        respect_retry_after_header=False,
+    )
     adapter = HTTPAdapter(max_retries=retry, pool_maxsize=16)
     session.mount("https://", adapter)
     session.headers["User-Agent"] = "weather-aware-truck-routing/1.0"
