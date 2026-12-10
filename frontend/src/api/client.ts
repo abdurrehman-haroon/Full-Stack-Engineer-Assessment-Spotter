@@ -1,8 +1,16 @@
 import type { Heatmap, LonLat, Place, TripInput, TripPlan } from '../types'
 
-/** Backend origin. Empty in development (Vite proxies /api). Render passes a bare host, so add https. */
-const rawBase: string = import.meta.env.VITE_API_BASE_URL ?? ''
-const API_BASE = rawBase && !/^https?:\/\//.test(rawBase) ? `https://${rawBase}` : rawBase.replace(/\/$/, '')
+/**
+ * Backend origin. Empty in development (Vite proxies /api). On Render the Blueprint passes the
+ * API service's name (e.g. `truck-routing-api-gdhj`), which is its private hostname; the public
+ * address is that name + `.onrender.com`, over https.
+ */
+function apiBase(raw: string): string {
+  if (!raw) return ''
+  if (/^https?:\/\//.test(raw)) return raw.replace(/\/$/, '')
+  return `https://${raw.includes('.') ? raw : `${raw}.onrender.com`}`
+}
+const API_BASE = apiBase(import.meta.env.VITE_API_BASE_URL ?? '')
 
 export class ApiError extends Error {}
 

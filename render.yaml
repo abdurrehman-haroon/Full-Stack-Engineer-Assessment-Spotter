@@ -21,10 +21,12 @@ services:
         value: "false"
       - key: DJANGO_ALLOWED_HOSTS
         value: .onrender.com
-      # Only the frontend below may call the API from a browser. Render may add a suffix to the
-      # name if "truck-routing" is taken, hence a pattern rather than one exact URL.
+      # Only the frontend below may call the API from a browser. Its public URL got a suffix
+      # because "truck-routing" was taken on Render.
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://truck-routing-lf1k.onrender.com
       - key: CORS_ALLOWED_ORIGIN_REGEXES
-        value: ^https://truck-routing(-[a-z0-9]+)?\.onrender\.com$
+        value: ^$
 
   - type: web
     name: truck-routing
