@@ -1,5 +1,8 @@
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+// MapLibre finds its web worker next to its own module file. A production build bundles that
+// module away and never emits the worker, so ship the worker as an asset and point MapLibre at it.
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useRef, useState } from 'react'
 import {
   boundsOf,
@@ -14,6 +17,8 @@ import {
 import { escapeHtml, formatHours, formatTime } from '../lib/format'
 import { LEVELS, levelColorExpression } from '../lib/levels'
 import type { HeatMetric, Heatmap, TripPlan } from '../types'
+
+maplibregl.setWorkerUrl(workerUrl)
 
 const BASEMAP_STYLE = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
